@@ -41,7 +41,7 @@ def get_songs_list_kb(songs: list[Song], is_admin: bool = False, page: int = 0, 
             text="🔙 В адмін-панель", callback_data="main_admin"))
     else:
         builder.row(InlineKeyboardButton(
-            text="🔙 Головне меню", callback_data="main_menu"))
+            text="🔙 Назад", callback_data="freshman_home"))
 
     return builder.as_markup()
 
@@ -88,5 +88,5 @@ def get_empty_songs_kb(is_admin: bool = False) -> InlineKeyboardMarkup:
             text="🔙 В адмін-панель", callback_data="main_admin"))
     else:
         builder.row(InlineKeyboardButton(
-            text="🔙 Головне меню", callback_data="main_menu"))
+            text="🔙 Назад", callback_data="freshman_home"))
     return builder.as_markup()

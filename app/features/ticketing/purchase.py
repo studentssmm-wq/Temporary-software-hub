@@ -1,4 +1,7 @@
 from app.features.users.registration_keyboard import NULP_INSTITUTES
+from app.features.users.profile_handler import get_profile_kb, profile_text
+from app.shared.main_keyboard import home_button
+from app.core.models import User
 import asyncio
 import json
 import logging
@@ -42,23 +45,13 @@ def extract_min_price(price_str):
     return int(match.group()) if match else 0
 
 @dp.message(F.text == 'Мій профіль')
-async def show_profile(message: Message, state: FSMContext):
+async def show_profile(message: Message, state: FSMContext, session):
     await state.clear()
-    user = await db.get_user(message.from_user.id)
+    # populate_existing: поле щойно могли змінити окремим з'єднанням.
+    user = await session.get(User, message.from_user.id, populate_existing=True)
     if not user:
         return await message.answer('❌ Профіль не знайдено. Напиши /start')
-    if user['institute'] == 'Я не студент':
-        inst_label = '👤 <b>Статус:</b>'
-        group_label = '📝 <b>Діяльність:</b>'
-    elif user['institute'] in NULP_INSTITUTES:
-        inst_label = '🏛 <b>Інститут (ЛП):</b>'
-        group_label = '🎓 <b>Група:</b>'
-    else:
-        inst_label = '🏛 <b>Університет:</b>'
-        group_label = '🎓 <b>Група/Факультет:</b>'
-    profile_text = f"👤 <b>ТВІЙ ПРОФІЛЬ</b>\n\n📝 <b>Прізвище:</b> {user['last_name']}\n📝 <b>Ім'я:</b> {user['first_name']}\n{inst_label} {user['institute']}\n{group_label} {user['student_group']}\n\n<i>Тисни на кнопки нижче, якщо треба щось змінити 👇</i>"
-    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✏️ Прізвище', callback_data='ticket:' + 'prof_edit_last_name'), InlineKeyboardButton(text="✏️ Ім'я", callback_data='ticket:' + 'prof_edit_first_name')], [InlineKeyboardButton(text='✏️ Інститут / Статус', callback_data='ticket:' + 'prof_edit_institute')], [InlineKeyboardButton(text='✏️ Групу / Примітку', callback_data='ticket:' + 'prof_edit_group')]])
-    await message.answer(profile_text, reply_markup=kb, parse_mode='HTML')
+    await message.answer(profile_text(user), reply_markup=get_profile_kb(), parse_mode='HTML')
 
 @dp.callback_query(F.data.removeprefix('ticket:').startswith('prof_edit_'))
 async def ask_new_profile_value(callback: CallbackQuery, state: FSMContext):
@@ -88,13 +81,13 @@ async def ask_new_profile_value(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 @dp.message(EditProfile.enter_value)
-async def save_new_profile_value(message: Message, state: FSMContext):
+async def save_new_profile_value(message: Message, state: FSMContext, session):
     if message.text in ['Доступні події', 'Мій профіль', 'Адмін-панель']:
         await state.clear()
         if message.text == 'Доступні події':
             return await list_events(message)
         elif message.text == 'Мій профіль':
-            return await show_profile(message, state)
+            return await show_profile(message, state, session)
         else:
             return await admin_panel(message)
     data = await state.get_data()
@@ -106,7 +99,7 @@ async def save_new_profile_value(message: Message, state: FSMContext):
         asyncio.create_task(sheets.upsert_user_in_registry(user['last_name'], user['first_name'], user['username'], user['institute'], user['student_group']))
     await message.answer('✅ <b>Готово! Я все оновив.</b>', reply_markup=ReplyKeyboardRemove() if field == 'institute' else None, parse_mode='HTML')
     await state.clear()
-    await show_profile(message, state)
+    await show_profile(message, state, session)
 
 @dp.message(F.text == 'Доступні події')
 async def list_events(message: Message):
@@ -397,16 +390,17 @@ async def tickets_home(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await list_events(callback.message)
     await callback.message.answer("Оберіть подію або перегляньте свої замовлення.",reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Мої замовлення",callback_data="ticket:orders")],
-        [InlineKeyboardButton(text="Головне меню",callback_data="main_menu")]]))
+        [InlineKeyboardButton(text="🎫 Мої замовлення",callback_data="ticket:orders")],
+        [home_button()]]))
 
 @dp.callback_query(F.data == "ticket:orders")
 async def my_orders(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     rows=await db.pool.fetch("SELECT o.*,e.title,e.bank_link FROM orders o JOIN events e ON e.id=o.event_id WHERE o.user_id=$1 ORDER BY o.id DESC LIMIT 30",callback.from_user.id)
     await callback.answer()
+    home=InlineKeyboardMarkup(inline_keyboard=[[home_button()]])
     if not rows:
-        return await callback.message.answer("Замовлень ще немає.")
+        return await callback.message.answer("Замовлень ще немає.",reply_markup=home)
     for row in rows:
         buttons=[]
         if row['status']=='confirmed':
@@ -418,6 +412,7 @@ async def my_orders(callback: CallbackQuery, state: FSMContext):
             buttons.append([InlineKeyboardButton(text="Надіслати квитанцію",callback_data=f"ticket:forgot_{row['id']}")])
             buttons.append([InlineKeyboardButton(text="Скасувати",callback_data=f"ticket:cancel_{row['id']}")])
         await callback.message.answer(f"NULP-{row['id']} | {row['title']}\nКвитків: {row['ticket_count']} | Статус: {row['status']}\nСплачено: {row['paid_amount']} / {row['required_amount']} грн",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None)
+    await callback.message.answer("Це всі ваші замовлення.",reply_markup=home)
 
 @dp.callback_query(F.data.startswith("ticket:deliver_"))
 async def redeliver(callback: CallbackQuery):

@@ -2,6 +2,14 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 
+ADMIN_PANEL_TEXT = "👋 Вітаю в панелі адміністратора!\n\nОберіть потрібну дію з меню нижче:"
+
+
+def get_back_to_admin_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 Адмін-панель", callback_data="main_admin")]])
+
+
 def get_admin_main_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.button(text="🎟 Квитки та події", callback_data="ticket:admin_home")
@@ -19,7 +27,7 @@ def get_admin_main_kb() -> InlineKeyboardMarkup:
         text="📢 Розсилка", callback_data="admin_broadcast"))
 
     builder.row(InlineKeyboardButton(
-        text="🔙 Головне меню", callback_data="back_to_main"))
+        text="🏠 Головне меню", callback_data="main_menu"))
     return builder.as_markup()
 
 

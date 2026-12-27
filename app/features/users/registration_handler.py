@@ -13,7 +13,7 @@ from app.features.users.registration_keyboard import (
 )
 from app.features.users.registration_states import Registration
 from app.features.users.user_repository import create_user, find_user_by_id
-from app.shared.main_keyboard import get_main_menu_kb, get_start_menu_kb
+from app.shared.main_keyboard import get_main_menu_kb, main_menu
 
 start_router = Router()
 registration_router = Router()
@@ -176,7 +176,7 @@ async def process_consent(callback: types.CallbackQuery, state: FSMContext, sess
     first_name = name_parts[1] if len(name_parts) > 1 else last_name
 
 
-    await create_user(
+    user = await create_user(
         session=session,
         telegram_id=data['telegram_id'],
         first_name=first_name,
@@ -193,7 +193,7 @@ async def process_consent(callback: types.CallbackQuery, state: FSMContext, sess
 
     await callback.message.edit_text(
         "🎉 Реєстрація успішна! Тепер ти можеш користуватися ботом.",
-        reply_markup=get_main_menu_kb("user")
+        reply_markup=get_main_menu_kb(user.user_role, user.telegram_id)
     )
     await state.clear()
 
@@ -210,7 +210,7 @@ async def start_handler(message: types.Message, session: AsyncSession, state: FS
     await state.clear()
     user = await find_user_by_id(session, message.from_user.id)
     await message.answer("Вітаємо у студентському боті! Оберіть розділ.",
-        reply_markup=get_main_menu_kb(user.user_role if user else "guest", message.from_user.id))
+        reply_markup=main_menu(user, message.from_user.id)[1])
 
 @start_router.callback_query(F.data == "main_register")
 async def registration_button(callback: types.CallbackQuery, session: AsyncSession, state: FSMContext):

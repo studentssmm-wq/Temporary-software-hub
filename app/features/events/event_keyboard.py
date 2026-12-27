@@ -10,7 +10,7 @@ def get_schedule_days_user_kb(days: list[int]) -> InlineKeyboardMarkup:
 
     builder.adjust(3)
     builder.row(InlineKeyboardButton(
-        text="🔙 Головне меню", callback_data="main_menu"))
+        text="🔙 Назад", callback_data="freshman_home"))
     return builder.as_markup()
 
 
@@ -33,6 +33,9 @@ def get_schedule_pagination_kb(day: int, current_index: int, total: int) -> Inli
                 text="➡️", callback_data=f"sched_page_{day}_{next_idx}")
         )
 
-    builder.row(InlineKeyboardButton(
-        text="🔙 До списку днів", callback_data="event_schedule"))
+    if day == 0:  # зустріч з адміністрацією не входить у список днів
+        builder.row(InlineKeyboardButton(text="🔙 Назад", callback_data="freshman_home"))
+    else:
+        builder.row(InlineKeyboardButton(
+            text="🔙 До списку днів", callback_data="event_schedule"))
     return builder.as_markup()

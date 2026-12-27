@@ -9,8 +9,9 @@ from aiogram.fsm.context import FSMContext
 from app.shared.admin_filter import AdminFilter
 from app.features.admin.admin_keyboard import (get_admin_main_kb, get_broadcast_target_kb,
                                                get_schedule_menu_kb, get_finish_upload_kb, get_days_for_delete_kb,
-                                               get_broadcast_type_kb, get_broadcast_date_kb)
-from app.shared.main_keyboard import get_main_menu_kb
+                                               get_broadcast_type_kb, get_broadcast_date_kb,
+                                               get_back_to_admin_kb, ADMIN_PANEL_TEXT)
+from app.shared.screens import show_screen
 from app.features.analytics.statistics_keyboard import get_statistics_main_kb
 from app.features.users.user_repository import update_user_role, get_users_for_broadcast
 
@@ -30,22 +31,11 @@ admin_router.message.filter(AdminFilter())
 admin_router.callback_query.filter(AdminFilter())
 
 
-@admin_router.message(Command("cancel"))
-async def cancel_fsm_handler(message: Message, state: FSMContext):
-    """Скасовує будь-яку поточну дію FSM"""
-    current_state = await state.get_state()
-    if current_state is None:
-        return
-
-    await state.clear()
-    await message.answer("Дію скасовано. Повернення до нормального режиму.", reply_markup=ReplyKeyboardRemove())
-
-
 @admin_router.message(Command("admin"))
 async def admin_panel_handler(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
-        "👋 Вітаю в панелі адміністратора!\n\nОберіть потрібну дію з меню нижче:",
+        ADMIN_PANEL_TEXT,
         reply_markup=get_admin_main_kb()
     )
 
@@ -56,20 +46,8 @@ async def cancel_action_handler(callback: CallbackQuery, state: FSMContext):
     await state.clear()
 
     await callback.message.edit_text(
-        "👋 Вітаю в панелі адміністратора!\n\nОберіть потрібну дію з меню нижче:",
+        ADMIN_PANEL_TEXT,
         reply_markup=get_admin_main_kb()
-    )
-    await callback.answer()
-
-
-@admin_router.callback_query(F.data == "back_to_main")
-
-async def back_to_main_handler(callback: CallbackQuery, state: FSMContext):
-    await state.clear()
-
-    await callback.message.edit_text(
-        "Оберіть потрібну дію нижче:",
-        reply_markup=get_main_menu_kb(role="admin")
     )
     await callback.answer()
 
@@ -104,7 +82,8 @@ async def process_admin_id(message: Message, state: FSMContext, session: AsyncSe
     if updated_user is None:
         await message.answer("❌ Користувача з таким ID не знайдено в базі даних.")
     else:
-        await message.answer(f"✅ Успішно! Користувачу {user_id} надано роль Адміністратора.")
+        await message.answer(f"✅ Успішно! Користувачу {user_id} надано роль Адміністратора.",
+                             reply_markup=get_back_to_admin_kb())
 
     await state.clear()
 
@@ -129,7 +108,8 @@ async def process_volunteer_id(message: Message, state: FSMContext, session: Asy
     if updated_user is None:
         await message.answer("❌ Користувача з таким ID не знайдено в базі даних.")
     else:
-        await message.answer(f"✅ Успішно! Користувачу {user_id} надано роль Волонтера.")
+        await message.answer(f"✅ Успішно! Користувачу {user_id} надано роль Волонтера.",
+                             reply_markup=get_back_to_admin_kb())
 
     await state.clear()
 
@@ -253,7 +233,8 @@ async def process_broadcast_message(message: Message, state: FSMContext, session
             f"✅ Розсилку завершено!\n\n"
             f"📩 Успішно доставлено: {success_count}\n"
             f"❌ Помилок (заблоковано): {fail_count}",
-            parse_mode="HTML"
+            parse_mode="HTML",
+            reply_markup=get_back_to_admin_kb()
         )
     else:
         bcast_date = data.get("bcast_date")
@@ -403,12 +384,9 @@ async def delete_scheduled_mailing(callback: CallbackQuery, session: AsyncSessio
 
 
 @admin_router.callback_query(F.data == "main_admin")
-async def main_admin_callback(callback: CallbackQuery):
-
-    await callback.message.edit_text(
-        "👋 Вітаю в панелі адміністратора!\n\nОберіть потрібну дію з меню нижче:",
-        reply_markup=get_admin_main_kb()
-    )
+async def main_admin_callback(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show_screen(callback, ADMIN_PANEL_TEXT, get_admin_main_kb())
     await callback.answer()
 
 
@@ -559,23 +537,6 @@ async def schedule_delete_process(callback: CallbackQuery, session: AsyncSession
     await callback.message.edit_text(
         text=f"✅ Розклад на {event_day} число повністю видалено!",
         reply_markup=back_kb
-    )
-    await callback.answer()
-
-@admin_router.callback_query(F.data == "admin_meeting_menu")
-async def admin_meeting_upload_start(callback: CallbackQuery, state: FSMContext, session: AsyncSession):
-
-    await delete_schedule_for_day(session, 0)
-
-
-    await state.update_data(event_day=0)
-    await state.set_state(ScheduleUpdateState.waiting_for_photos)
-
-    await callback.message.edit_text(
-        "🖼 Старі фото видалено.\n\n"
-        "Відправляйте нові фотографії для 'Зустрічі з адміністрацією' (можна альбомом). "
-        "Коли надішлете всі — натисніть кнопку нижче.",
-        reply_markup=get_finish_upload_kb()
     )
     await callback.answer()
 

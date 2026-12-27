@@ -16,6 +16,8 @@ from app.features.ticketing import sheets
 from app.features.ticketing.ticket_generator import create_personalized_ticket
 logger = logging.getLogger(__name__)
 from app.features.ticketing.keyboards import main_kb, institute_kb, admin_kb, get_organ_hall_kb
+from app.features.admin.admin_keyboard import ADMIN_PANEL_TEXT, get_admin_main_kb
+from app.shared.screens import show_screen
 from app.features.ticketing.access import TicketAccessFilter, TicketSafetyMiddleware
 dp = Router(name='ticket-admin')
 dp.callback_query.filter(F.data.startswith('ticket:'))
@@ -26,8 +28,11 @@ dp.message.middleware(TicketSafetyMiddleware())
 dp.callback_query.middleware(TicketSafetyMiddleware())
 
 @dp.message(F.text == 'Адмін-панель', F.from_user.id.in_(ADMIN_IDS))
-async def admin_panel(message: Message):
-    await message.answer('Що бажаєте зробити?', reply_markup=admin_kb())
+async def admin_panel(message: Message, state: FSMContext | None = None):
+    # Та сама панель, що й за /admin; квитки всередині неї.
+    if state:
+        await state.clear()
+    await message.answer(ADMIN_PANEL_TEXT, reply_markup=get_admin_main_kb())
 
 @dp.callback_query(F.data.removeprefix('ticket:') == 'admin_add_event')
 async def add_ev_start(callback: CallbackQuery, state: FSMContext):
@@ -556,7 +561,7 @@ async def perform_adm_cancel(callback: CallbackQuery):
 async def ticket_admin_home(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.answer()
-    await callback.message.answer("Керування квитками та подіями",reply_markup=admin_kb())
+    await show_screen(callback, "Керування квитками та подіями", admin_kb())
 
 async def show_local_hall(message: Message, state: FSMContext, event_id, page=0):
     keys = db.get_full_hall_config((await db.get_event(event_id))['venue_type'])

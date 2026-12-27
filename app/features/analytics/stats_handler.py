@@ -8,6 +8,7 @@ from app.features.analytics.stats_service import (generate_historical_maximum_re
 
 
 from contextlib import suppress
+from app.shared.screens import show_screen
 from aiogram.exceptions import TelegramBadRequest
 stats_router = Router()
 
@@ -16,7 +17,7 @@ stats_router = Router()
 async def show_count_on_site_handler(callback: CallbackQuery, session: AsyncSession):
     count = await get_users_on_territory_count(session)
 
-    await callback.message.answer(f"📊 Зараз на території перебуває: {count} осіб.")
+    await show_screen(callback, f"📊 Зараз на території перебуває: {count} осіб.", get_statistics_main_kb())
     await callback.answer()
 
 

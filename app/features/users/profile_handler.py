@@ -1,3 +1,5 @@
+from html import escape
+
 from aiogram import Router, F
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,6 +8,8 @@ from app.features.payments.payment_service import generate_payment_link
 from aiogram.types import ReplyKeyboardRemove
 from aiogram.fsm.context import FSMContext
 from app.features.users.registration_states import Registration
+from app.shared.main_keyboard import home_button
+from app.shared.screens import show_screen
 
 profile_router = Router()
 
@@ -14,53 +18,68 @@ profile_router = Router()
 
 def get_profile_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-
-
         [InlineKeyboardButton(text="🎫 Мої замовлення", callback_data="ticket:orders")],
-        [InlineKeyboardButton(text="✏️ Змінити свої дані", callback_data="edit_profile")],
-
-        [InlineKeyboardButton(text="🔙 Назад", callback_data="main_menu")]
+        [InlineKeyboardButton(text="✏️ Змінити свої дані", callback_data="profile_edit")],
+        [home_button()]
     ])
 
 
+def get_profile_edit_kb() -> InlineKeyboardMarkup:
+    """Зміна одного поля (з бота квитків) або повне заповнення заново."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✏️ Прізвище", callback_data="ticket:prof_edit_last_name"),
+         InlineKeyboardButton(text="✏️ Ім'я", callback_data="ticket:prof_edit_first_name")],
+        [InlineKeyboardButton(text="✏️ Інститут / Статус", callback_data="ticket:prof_edit_institute")],
+        [InlineKeyboardButton(text="✏️ Групу / Примітку", callback_data="ticket:prof_edit_group")],
+        [InlineKeyboardButton(text="🔄 Заповнити все заново", callback_data="edit_profile")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="main_profile")]
+    ])
+
+
+def profile_text(user) -> str:
+    full_name = f"{user.last_name or ''} {user.first_name}".strip()
+
+    # «Я не студент» записує редагування одного поля, реєстрація лишає institute порожнім.
+    if user.institute and user.institute != "Я не студент":
+        status_info = f"🏢 <b>Інститут:</b> {escape(user.institute)}"
+        if user.student_group:
+            status_info += f"\n📚 <b>Група:</b> {escape(user.student_group)}"
+    else:
+        status = user.non_student_type or user.student_group or "Гість"
+        status_info = f"💼 <b>Статус:</b> {escape(status)}"
+
+    system_role = "Адміністратор" if user.user_role == "admin" else "Користувач"
+
+    return (
+        f"👤 <b>Ваш профіль</b>\n"
+        f"──────────────\n"
+        f"📝 <b>Ім'я:</b> {escape(full_name)}\n"
+        f"{status_info}\n"
+        f"🎂 <b>Дата народження:</b> {user.birth_date.strftime('%d.%m.%Y')}\n"
+        f"🚻 <b>Стать:</b> {escape(user.gender)}\n"
+        f"──────────────\n"
+        f"🛡 <b>Роль:</b> {system_role}\n"
+    )
+
+
 @profile_router.callback_query(F.data == "main_profile")
-async def show_profile_handler(callback: CallbackQuery, session: AsyncSession):
+async def show_profile_handler(callback: CallbackQuery, session: AsyncSession, state: FSMContext):
+    await state.clear()
     user = await find_user_by_id(session, callback.from_user.id)
     if not user:
         await callback.message.answer("Будь ласка, зареєструйтесь через /register")
         await callback.answer()
         return
 
-    full_name = f"{user.last_name or ''} {user.first_name}".strip()
-
-    if user.institute and user.student_group:
-        status_info = (
-            f"🏢 <b>Інститут:</b> {user.institute}\n"
-            f"📚 <b>Група:</b> {user.student_group}"
-        )
-    else:
-        status_info = f"💼 <b>Статус:</b> {user.non_student_type or 'Гість'}"
-
-    system_role = "Адміністратор" if user.user_role == "admin" else "Користувач"
+    await show_screen(callback, profile_text(user), get_profile_kb(), parse_mode="HTML")
+    await callback.answer()
 
 
-    profile_text = (
-        f"👤 <b>Ваш профіль</b>\n"
-        f"──────────────\n"
-        f"📝 <b>Ім'я:</b> {full_name}\n"
-        f"{status_info}\n"
-        f"🎂 <b>Дата народження:</b> {user.birth_date.strftime('%d.%m.%Y')}\n"
-        f"🚻 <b>Стать:</b> {user.gender}\n"
-        f"──────────────\n"
-
-        f"🛡 <b>Роль:</b> {system_role}\n"
-    )
-
-    await callback.message.edit_text(
-        text=profile_text,
-        parse_mode="HTML",
-        reply_markup=get_profile_kb()
-    )
+@profile_router.callback_query(F.data == "profile_edit")
+async def choose_field_handler(callback: CallbackQuery, session: AsyncSession):
+    if not await find_user_by_id(session, callback.from_user.id):
+        return await callback.answer("Спочатку зареєструйтеся", show_alert=True)
+    await callback.message.edit_reply_markup(reply_markup=get_profile_edit_kb())
     await callback.answer()
 
 

@@ -14,6 +14,7 @@ from app.core.config import ADMIN_IDS
 from app.core.models import User
 from app.features.support.models import FAQ, SupportReply, SupportTicket
 from app.shared.admin_filter import AdminFilter
+from app.shared.screens import show_screen
 
 logger = logging.getLogger(__name__)
 support_router = Router(name="support")
@@ -63,7 +64,7 @@ async def support_command(message: Message, state: FSMContext):
 async def support_home(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.answer()
-    await callback.message.answer("❓ Питання та підтримка", reply_markup=home_keyboard())
+    await show_screen(callback, "❓ Питання та підтримка", home_keyboard())
 
 
 @support_router.callback_query(F.data == "support:faq")
@@ -77,7 +78,7 @@ async def categories(callback: CallbackQuery, session: AsyncSession):
             seen.add(row.category)
     buttons.append(("🔙 Назад", "support:home"))
     await callback.answer()
-    await callback.message.answer("Оберіть категорію:" if rows else "Базу відповідей ще наповнюють.", reply_markup=keyboard(buttons))
+    await show_screen(callback, "Оберіть категорію:" if rows else "Базу відповідей ще наповнюють.", keyboard(buttons))
 
 
 @support_router.callback_query(F.data.startswith("support:category:"))
@@ -134,14 +135,14 @@ async def submit_question(message: Message, state: FSMContext, session: AsyncSes
 async def admin_home(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.answer()
-    await callback.message.answer("Підтримка: керування", reply_markup=keyboard([("📨 Відкриті звернення", "support:pending"), ("➕ Додати відповідь FAQ", "support:add"), ("✏️ Редагувати FAQ", "support:manage"), ("🔙 Адмін-панель", "main_admin")]))
+    await show_screen(callback, "Підтримка: керування", keyboard([("📨 Відкриті звернення", "support:pending"), ("➕ Додати відповідь FAQ", "support:add"), ("✏️ Редагувати FAQ", "support:manage"), ("🔙 Адмін-панель", "main_admin")]))
 
 
 @support_admin_router.callback_query(F.data == "support:pending")
 async def pending(callback: CallbackQuery, session: AsyncSession):
     rows = (await session.execute(select(SupportTicket).where(SupportTicket.status == "open").order_by(SupportTicket.id).limit(40))).scalars().all()
     await callback.answer()
-    await callback.message.answer("Найстаріші відкриті звернення:" if rows else "Відкритих звернень немає.", reply_markup=keyboard([(f"#{row.id}: {row.text[:40]}", f"support:reply:{row.id}") for row in rows]+[("🔙 Назад", "support:admin")]))
+    await show_screen(callback, "Найстаріші відкриті звернення:" if rows else "Відкритих звернень немає.", keyboard([(f"#{row.id}: {row.text[:40]}", f"support:reply:{row.id}") for row in rows]+[("🔙 Назад", "support:admin")]))
 
 
 @support_admin_router.callback_query(F.data.startswith("support:reply:"))
