@@ -13,6 +13,13 @@ def home_button() -> InlineKeyboardButton:
     return InlineKeyboardButton(text="🏠 Головне меню", callback_data="main_menu")
 
 
+def get_freshman_back_kb() -> InlineKeyboardMarkup:
+    """Під екранами з «Тижня першокурсника»: повернення в тиждень або в головне меню."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="freshman_home")],
+        [home_button()]])
+
+
 def get_main_menu_kb(role: str, telegram_id: int | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if role == "guest":

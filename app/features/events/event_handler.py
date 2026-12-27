@@ -12,6 +12,8 @@ from app.features.events.schedule_repository import (
     get_schedule_days,
     get_schedule_photos_by_day,
 )
+from app.shared.main_keyboard import get_freshman_back_kb
+from app.shared.screens import show_screen
 
 event_router = Router()
 
@@ -186,7 +188,7 @@ async def event_rules_handler(callback: CallbackQuery):
         "⚠️ <i>У випадку порушення правил або неадекватної реакції на зауваження, організатори залишають за собою право попросити покинути подію.</i>"
     )
 
-    await callback.message.answer(rules_text, parse_mode="HTML")
+    await show_screen(callback, rules_text, get_freshman_back_kb(), parse_mode="HTML")
     await callback.answer()
 
 

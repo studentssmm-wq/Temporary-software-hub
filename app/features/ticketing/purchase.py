@@ -1,6 +1,7 @@
 from app.features.users.registration_keyboard import NULP_INSTITUTES
 from app.features.users.profile_handler import get_profile_kb, profile_text
 from app.shared.main_keyboard import home_button
+from app.shared.screens import show_screen
 from app.core.models import User
 import asyncio
 import json
@@ -101,19 +102,27 @@ async def save_new_profile_value(message: Message, state: FSMContext, session):
     await state.clear()
     await show_profile(message, state, session)
 
+NO_EVENTS_TEXT = '📭 <b>Наразі активних подій немає.</b>'
+
+def event_card(ev):
+    if ev['remaining_tickets'] <= 0:
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='❌ Квитків немає', callback_data='ticket:' + 'sold_out')]])
+    else:
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🎟 Купити квиток', callback_data='ticket:' + f"buy_{ev['id']}")]])
+    type_str = '<i>Безкоштовно</i>' if ev['is_free'] else f"<b>{ev['price']}</b>"
+    event_text = f"🎉 <b>{ev['title']}</b>\n\n📅 <b>Коли:</b> {ev['date_time']}\n📍 <b>Локація:</b> {ev['location']}\n💵 <b>Вартість:</b> {type_str}\n\n<i>{ev['description']}</i>"
+    return event_text, kb
+
 @dp.message(F.text == 'Доступні події')
 async def list_events(message: Message):
     events = await db.get_active_events()
     if not events:
-        return await message.answer('📭 <b>Наразі активних подій немає.</b>', parse_mode='HTML')
+        return await message.answer(NO_EVENTS_TEXT, parse_mode='HTML')
+    await send_event_cards(message, events)
+
+async def send_event_cards(message: Message, events):
     for ev in events:
-        rem = ev['remaining_tickets']
-        if rem <= 0:
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='❌ Квитків немає', callback_data='ticket:' + 'sold_out')]])
-        else:
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='🎟 Купити квиток', callback_data='ticket:' + f"buy_{ev['id']}")]])
-        type_str = '<i>Безкоштовно</i>' if ev['is_free'] else f"<b>{ev['price']}</b>"
-        event_text = f"🎉 <b>{ev['title']}</b>\n\n📅 <b>Коли:</b> {ev['date_time']}\n📍 <b>Локація:</b> {ev['location']}\n💵 <b>Вартість:</b> {type_str}\n\n<i>{ev['description']}</i>"
+        event_text, kb = event_card(ev)
         if ev.get('photo_id'):
             try:
                 await message.answer_photo(ev['photo_id'], caption=event_text, reply_markup=kb, parse_mode='HTML')
@@ -388,10 +397,17 @@ async def tickets_command(message: Message, state: FSMContext):
 async def tickets_home(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.answer()
-    await list_events(callback.message)
-    await callback.message.answer("Оберіть подію або перегляньте свої замовлення.",reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎫 Мої замовлення",callback_data="ticket:orders")],
-        [home_button()]]))
+    navigation=[[InlineKeyboardButton(text="🎫 Мої замовлення",callback_data="ticket:orders")],
+        [home_button()]]
+    events = await db.get_active_events()
+    if not events:
+        return await show_screen(callback,NO_EVENTS_TEXT,InlineKeyboardMarkup(inline_keyboard=navigation),parse_mode='HTML')
+    if len(events)==1 and not events[0].get('photo_id') and events[0]['remaining_tickets']>0:
+        text,kb=event_card(events[0])
+        return await show_screen(callback,text,InlineKeyboardMarkup(inline_keyboard=kb.inline_keyboard+navigation),parse_mode='HTML')
+    # Кілька подій або афіша не вміщаються в один екран, а під розпроданою кнопки зникають після натискання.
+    await send_event_cards(callback.message,events)
+    await callback.message.answer("Оберіть подію або перегляньте свої замовлення.",reply_markup=InlineKeyboardMarkup(inline_keyboard=navigation))
 
 @dp.callback_query(F.data == "ticket:orders")
 async def my_orders(callback: CallbackQuery, state: FSMContext):
@@ -400,7 +416,7 @@ async def my_orders(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     home=InlineKeyboardMarkup(inline_keyboard=[[home_button()]])
     if not rows:
-        return await callback.message.answer("Замовлень ще немає.",reply_markup=home)
+        return await show_screen(callback,"Замовлень ще немає.",home)
     for row in rows:
         buttons=[]
         if row['status']=='confirmed':
@@ -411,7 +427,10 @@ async def my_orders(callback: CallbackQuery, state: FSMContext):
                 buttons.append([InlineKeyboardButton(text='Перейти до оплати', url=link)])
             buttons.append([InlineKeyboardButton(text="Надіслати квитанцію",callback_data=f"ticket:forgot_{row['id']}")])
             buttons.append([InlineKeyboardButton(text="Скасувати",callback_data=f"ticket:cancel_{row['id']}")])
-        await callback.message.answer(f"NULP-{row['id']} | {row['title']}\nКвитків: {row['ticket_count']} | Статус: {row['status']}\nСплачено: {row['paid_amount']} / {row['required_amount']} грн",reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None)
+        text=f"NULP-{row['id']} | {row['title']}\nКвитків: {row['ticket_count']} | Статус: {row['status']}\nСплачено: {row['paid_amount']} / {row['required_amount']} грн"
+        if len(rows)==1:
+            return await show_screen(callback,text,InlineKeyboardMarkup(inline_keyboard=buttons+[[home_button()]]))
+        await callback.message.answer(text,reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons) if buttons else None)
     await callback.message.answer("Це всі ваші замовлення.",reply_markup=home)
 
 @dp.callback_query(F.data.startswith("ticket:deliver_"))

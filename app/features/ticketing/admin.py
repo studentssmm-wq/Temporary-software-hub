@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove, WebAppInfo, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from app.features.ticketing.states import AdminBroadcast, AdminEdit, EditProfile, OrderState, AddEventState, AdminBlacklist, AdminTickets
-from app.features.ticketing.runtime import db, bot, ADMIN_IDS, BLACKLIST_CACHE
+from app.features.ticketing.runtime import db, bot, BLACKLIST_CACHE
 from app.features.ticketing import sheets
 from app.features.ticketing.ticket_generator import create_personalized_ticket
 logger = logging.getLogger(__name__)
@@ -27,7 +27,8 @@ dp.callback_query.filter(AdminFilter())
 dp.message.middleware(TicketSafetyMiddleware())
 dp.callback_query.middleware(TicketSafetyMiddleware())
 
-@dp.message(F.text == 'Адмін-панель', F.from_user.id.in_(ADMIN_IDS))
+# Права перевіряє AdminFilter роутера: він бачить і адмінів, доданих після запуску.
+@dp.message(F.text == 'Адмін-панель')
 async def admin_panel(message: Message, state: FSMContext | None = None):
     # Та сама панель, що й за /admin; квитки всередині неї.
     if state:
@@ -38,6 +39,7 @@ async def admin_panel(message: Message, state: FSMContext | None = None):
 async def add_ev_start(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer('Введіть назву події:')
     await state.set_state(AddEventState.title)
+    await callback.answer()
 
 @dp.message(AddEventState.title)
 async def add_ev_title(message: Message, state: FSMContext):
@@ -82,6 +84,7 @@ async def add_ev_venue_type(callback: CallbackQuery, state: FSMContext):
     else:
         await callback.message.edit_text('Тепер введи точне місце проведення текстом:')
         await state.set_state(AddEventState.location)
+    await callback.answer()
 
 @dp.callback_query(AddEventState.seat_selection_mode, F.data.removeprefix('ticket:').startswith('seats_'))
 async def seat_mode_select(callback: CallbackQuery, state: FSMContext):
@@ -93,7 +96,8 @@ async def seat_mode_select(callback: CallbackQuery, state: FSMContext):
         keys = db.get_full_hall_config(data['venue_type'])
         await state.update_data(selected_seats=keys, total_tickets=len(keys))
         await state.set_state(AddEventState.location)
-        return await callback.message.answer('Введіть точну адресу/локацію:')
+        await callback.message.answer('Введіть точну адресу/локацію:')
+        return await callback.answer()
     from app.features.ticketing.webapp import use_inline_picker
     from app.features.ticketing.seat_picker import start_picker
     try:
@@ -106,6 +110,7 @@ async def seat_mode_select(callback: CallbackQuery, state: FSMContext):
     url = venue_url(data['venue_type'], mode='admin_setup', t=int(time.time()))
     await state.set_state(AddEventState.picking_seats)
     await callback.message.answer('Оберіть усі доступні для продажу місця на схемі.', reply_markup=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text='🗺 Обрати місця', web_app=WebAppInfo(url=url)), KeyboardButton(text='❌ Скасувати')]], resize_keyboard=True))
+    await callback.answer()
 
 @dp.callback_query(AddEventState.picking_seats, F.data.removeprefix('ticket:').startswith('seat_toggle:'))
 async def toggle_seat(callback: CallbackQuery, state: FSMContext):
@@ -130,6 +135,7 @@ async def seats_confirmed(callback: CallbackQuery, state: FSMContext):
     await state.update_data(total_tickets=total_tickets)
     await callback.message.answer(f'Обрано місць: {total_tickets}. Введіть точну адресу/локацію:')
     await state.set_state(AddEventState.location)
+    await callback.answer()
 
 @dp.message(AddEventState.location)
 async def add_ev_location(message: Message, state: FSMContext):
@@ -163,6 +169,7 @@ async def ask_promo_step(callback: CallbackQuery, state: FSMContext):
         kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Безкоштовна', callback_data='ticket:' + 'ev_free')], [InlineKeyboardButton(text='Платна', callback_data='ticket:' + 'ev_paid')]])
         await callback.message.edit_text('Яка це подія?', reply_markup=kb)
         await state.set_state(AddEventState.is_free)
+    await callback.answer()
 
 @dp.message(AddEventState.wait_promo_list)
 async def collect_promocodes(message: Message, state: FSMContext):
@@ -262,6 +269,7 @@ async def add_ev_final(message: Message, state: FSMContext):
 async def show_delete_list(callback: CallbackQuery):
     events = await db.get_active_events()
     if not events:
+        await callback.answer()
         return await callback.message.answer('Немає активних подій для видалення.')
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"{ev['title']}", callback_data='ticket:' + f"del_{ev['id']}")] for ev in events])
     await callback.message.answer('Оберіть подію, яку хочете ВИДАЛИТИ:', reply_markup=kb)
@@ -272,11 +280,13 @@ async def confirm_delete(callback: CallbackQuery):
     event_id = int(callback.data.removeprefix('ticket:').split('_')[1])
     await db.delete_event(event_id)
     await callback.message.edit_text('Подію успішно видалено! (Вона більше не показуватиметься студентам).')
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:') == 'admin_edit_list')
 async def show_edit_list(callback: CallbackQuery, state: FSMContext):
     events = await db.get_active_events()
     if not events:
+        await callback.answer()
         return await callback.message.answer('Немає активних подій для редагування.')
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"{ev['title']}", callback_data='ticket:' + f"edit_{ev['id']}")] for ev in events])
     await callback.message.answer('Оберіть подію для РЕДАГУВАННЯ:', reply_markup=kb)
@@ -289,6 +299,7 @@ async def select_field_to_edit(callback: CallbackQuery, state: FSMContext):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Назву', callback_data='ticket:' + 'field_title'), InlineKeyboardButton(text='Опис', callback_data='ticket:' + 'field_description')], [InlineKeyboardButton(text='Фото афіші', callback_data='ticket:' + 'field_photo_id'), InlineKeyboardButton(text='Локацію', callback_data='ticket:' + 'field_location')], [InlineKeyboardButton(text='Дату/Час', callback_data='ticket:' + 'field_date_time'), InlineKeyboardButton(text='Ціну', callback_data='ticket:' + 'field_price')], [InlineKeyboardButton(text='К-сть квитків', callback_data='ticket:' + 'field_total_tickets'), InlineKeyboardButton(text='Повідомлення', callback_data='ticket:' + 'field_success_message')]])
     await callback.message.edit_text('Що саме ви хочете змінити?', reply_markup=kb)
     await state.set_state(AdminEdit.select_field)
+    await callback.answer()
 
 @dp.callback_query(AdminEdit.select_field, F.data.removeprefix('ticket:').startswith('field_'))
 async def enter_new_value(callback: CallbackQuery, state: FSMContext):
@@ -301,6 +312,7 @@ async def enter_new_value(callback: CallbackQuery, state: FSMContext):
     names_ua = {'title': 'нову НАЗВУ', 'description': 'новий ОПИС', 'photo_id': 'нову АФІШУ (надішліть фото)', 'date_time': 'нову ДАТУ та ЧАС', 'location': 'нову ЛОКАЦІЮ', 'total_tickets': 'нову загальну КІЛЬКІСТЬ КВИТКІВ (число)', 'price': 'нову ЦІНУ', 'success_message': 'нове ФІНАЛЬНЕ ПОВІДОМЛЕННЯ'}
     await callback.message.edit_text(f"Введіть {names_ua.get(field_name, 'нове значення')}:")
     await state.set_state(AdminEdit.enter_value)
+    await callback.answer()
 
 @dp.message(AdminEdit.enter_value)
 async def save_new_value(message: Message, state: FSMContext):
@@ -326,9 +338,11 @@ async def admin_upload_tickets_start(callback: CallbackQuery, state: FSMContext)
     events = await db.get_active_events()
     organ_events = [ev for ev in events if ev.get('venue_type') == 'organ_hall']
     if not organ_events:
+        await callback.answer()
         return await callback.message.answer('Немає активних подій в Органному залі.')
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"{ev['title']}", callback_data='ticket:' + f"up_tkt_{ev['id']}")] for ev in organ_events])
     await callback.message.edit_text("Обери подію, до якої хочеш прив'язати квитки:", reply_markup=kb)
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:').startswith('up_tkt_'))
 async def admin_ready_to_upload(callback: CallbackQuery, state: FSMContext):
@@ -336,6 +350,7 @@ async def admin_ready_to_upload(callback: CallbackQuery, state: FSMContext):
     await state.update_data(upload_event_id=event_id)
     await callback.message.edit_text("📤 <b>Режим завантаження квитків увімкнено!</b>\n\nНадсилай сюди фото або ПДФ файли квитків.\n❗️ <b>ОБОВ'ЯЗКОВО</b> в підписі до кожного файлу пиши ряд і місце через пробіл (напр: <code>1 12</code> або <code>12Б 5</code>).\n\n<i>Можеш виділити кілька файлів одразу, головне кожному додати підпис.</i>\n\nКоли закінчиш, натисни кнопку нижче.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ Завершити завантаження', callback_data='ticket:' + 'finish_upload')]]), parse_mode='HTML')
     await state.set_state(AdminTickets.uploading)
+    await callback.answer()
 
 @dp.message(AdminTickets.uploading, F.photo | F.document)
 async def process_ticket_file(message: Message, state: FSMContext):
@@ -357,15 +372,18 @@ async def process_ticket_file(message: Message, state: FSMContext):
 async def finish_ticket_upload(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text('✅ Завантаження квитків завершено! Вони автоматично надсилатимуться покупцям.')
     await state.clear()
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:') == 'admin_mass_upload')
 async def admin_mass_upload_start(callback: CallbackQuery, state: FSMContext):
     events = await db.get_active_events()
     organ_events = [ev for ev in events if ev.get('venue_type') == 'organ_hall']
     if not organ_events:
+        await callback.answer()
         return await callback.message.answer('Немає активних подій в Органному залі.')
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"{ev['title']}", callback_data='ticket:' + f"mass_tkt_{ev['id']}")] for ev in organ_events])
     await callback.message.edit_text('Обери подію для МАСОВОГО завантаження квитків:', reply_markup=kb)
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:').startswith('mass_tkt_'))
 async def admin_ready_to_mass_upload(callback: CallbackQuery, state: FSMContext):
@@ -373,6 +391,7 @@ async def admin_ready_to_mass_upload(callback: CallbackQuery, state: FSMContext)
     await state.update_data(upload_event_id=event_id, uploaded_count=0)
     await callback.message.edit_text("📂 <b>МАСОВЕ ЗАВАНТАЖЕННЯ УВІМКНЕНО!</b>\n\nПросто виділи всі PDF-файли квитків (можна до 100 шт. за раз) і відправ їх мені.\n\n⚠️ <b>ВАЖЛИВО:</b> Назви файлів повинні містити ряд і місце після слова 'Партер', наприклад:\n<code>10895874_Партер_24_1_2025-10-04_1.pdf</code>\n\n<i>Я сам прочитаю назву і розкладу їх по місцях. Ніяких підписів додавати не треба!</i>\n\nКоли завантажиш усі файли, натисни кнопку нижче.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ Завершити масове завантаження', callback_data='ticket:' + 'finish_mass_upload')]]), parse_mode='HTML')
     await state.set_state(AdminTickets.mass_uploading)
+    await callback.answer()
 
 @dp.message(AdminTickets.mass_uploading, F.document)
 async def process_mass_ticket_file(message: Message, state: FSMContext):
@@ -397,6 +416,7 @@ async def finish_mass_upload(callback: CallbackQuery, state: FSMContext):
     count = data.get('uploaded_count', 0)
     await callback.message.edit_text(f'✅ <b>Масове завантаження завершено!</b>\nУспішно збережено квитків: <b>{count}</b> шт.', parse_mode='HTML')
     await state.clear()
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:').startswith('conf_') | F.data.removeprefix('ticket:').startswith('reje_'))
 async def handle_decision(callback: CallbackQuery):
@@ -430,16 +450,19 @@ async def start_broadcast(callback: CallbackQuery, state: FSMContext):
     kb_buttons.append([InlineKeyboardButton(text='❌ Скасувати', callback_data='ticket:' + 'bcast_cancel')])
     await callback.message.edit_text('<b>Кому хочеш надіслати повідомлення?</b>', reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_buttons), parse_mode='HTML')
     await state.set_state(AdminBroadcast.choose_audience)
+    await callback.answer()
 
 @dp.callback_query(AdminBroadcast.choose_audience, F.data.removeprefix('ticket:').startswith('bcast_'))
 async def choose_broadcast_audience(callback: CallbackQuery, state: FSMContext):
     action = callback.data.removeprefix('ticket:').replace('bcast_', '')
     if action == 'cancel':
         await callback.message.edit_text('❌ Розсилку скасовано.')
-        return await state.clear()
+        await state.clear()
+        return await callback.answer()
     await state.update_data(broadcast_target=action)
     await callback.message.edit_text("📢 <b>Режим розсилки</b>\nНадішли мені повідомлення.\n<i>Щоб скасувати, напиши 'Скасувати'.</i>", parse_mode='HTML')
     await state.set_state(AdminBroadcast.waiting_for_message)
+    await callback.answer()
 
 @dp.message(AdminBroadcast.waiting_for_message)
 async def process_broadcast(message: Message, state: FSMContext):
@@ -471,11 +494,13 @@ async def process_broadcast(message: Message, state: FSMContext):
 async def admin_bl_menu(callback: CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Додати юзера', callback_data='ticket:' + 'bl_add')], [InlineKeyboardButton(text='Видалити юзера', callback_data='ticket:' + 'bl_remove')], [InlineKeyboardButton(text='Список', callback_data='ticket:' + 'bl_list')]])
     await callback.message.edit_text('⚫ <b>Керування чорним списком</b>', reply_markup=kb, parse_mode='HTML')
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:') == 'bl_add')
 async def bl_add(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text('Введіть @юзернейм людини, яку треба забанити:')
     await state.set_state(AdminBlacklist.add)
+    await callback.answer()
 
 @dp.message(AdminBlacklist.add)
 async def process_bl_add(message: Message, state: FSMContext):
@@ -488,6 +513,7 @@ async def process_bl_add(message: Message, state: FSMContext):
 async def bl_remove(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text('Введіть @юзернейм людини для розблокування:')
     await state.set_state(AdminBlacklist.remove)
+    await callback.answer()
 
 @dp.message(AdminBlacklist.remove)
 async def process_bl_remove(message: Message, state: FSMContext):
@@ -504,15 +530,18 @@ async def bl_list(callback: CallbackQuery):
     else:
         text = '⚫ <b>Заблоковані юзери:</b>\n' + '\n'.join([f'- @{u}' for u in banned])
         await callback.message.edit_text(text, reply_markup=admin_kb(), parse_mode='HTML')
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:') == 'admin_manage_hall')
 async def admin_manage_hall_list(callback: CallbackQuery):
     events = await db.get_active_events()
     hall_events = [ev for ev in events if ev.get('venue_type') in ['organ_hall', 'assembly_hall']]
     if not hall_events:
+        await callback.answer()
         return await callback.message.answer('🤷\u200d♂️ Наразі немає активних подій з картою залу.')
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"🗺 {ev['title']}", callback_data='ticket:' + f"adm_hall_{ev['id']}")] for ev in hall_events])
     await callback.message.edit_text('<b>Оберіть подію для керуванням розсадкою:</b>', reply_markup=kb, parse_mode='HTML')
+    await callback.answer()
 
 @dp.callback_query(F.data.removeprefix('ticket:').startswith('adm_hall_'))
 async def open_admin_hall(callback: CallbackQuery, state: FSMContext):
@@ -549,6 +578,7 @@ async def perform_adm_cancel(callback: CallbackQuery):
     if success:
         await sheets.cancel_seat_in_sheet(event['title'], order_id, row, seat, event['venue_type'])
         await callback.message.edit_text(callback.message.text + f'\n\n❌ <b>Квиток (Ряд {row}, Місце {seat}) скасовано в БД та Таблиці!</b>', parse_mode='HTML')
+        await callback.answer()
         try:
             await bot.send_message(order['user_id'], f"⚠️ <b>Твій квиток скасовано</b>\nАдміністрація скасувала твоє місце (Ряд {row}, Місце {seat}) на подію <b>{event['title']}</b>.\nЩодо повернення коштів зверніться до організаторів.", parse_mode='HTML')
         except:

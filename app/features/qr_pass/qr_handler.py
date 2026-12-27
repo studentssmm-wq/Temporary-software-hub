@@ -5,6 +5,7 @@ from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shared.main_keyboard import get_freshman_back_kb
 from app.features.qr_pass.qr_service import create_qr_pass, process_pass_scan
 
 qr_router = Router()
@@ -29,6 +30,7 @@ async def send_qr_pass(
     await message.answer_photo(
         photo=BufferedInputFile(qr_png, filename=f"{pass_id}.png"),
         caption="Ось ваша QR-перепустка!",
+        reply_markup=get_freshman_back_kb(),
     )
     return True
 

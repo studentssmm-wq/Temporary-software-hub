@@ -89,8 +89,13 @@ async def questions(callback: CallbackQuery, session: AsyncSession):
         return await callback.message.answer("Категорія більше не доступна.")
     rows = (await session.execute(select(FAQ).where(FAQ.category == anchor.category).order_by(FAQ.id))).scalars().all()
 
+    # Понад 50 питань не вміщаються в одну клавіатуру: решта йде окремими повідомленнями.
     for start in range(0, len(rows), 50):
-        await callback.message.answer(anchor.category, reply_markup=keyboard([(row.question, f"support:answer:{row.id}") for row in rows[start:start+50]] + [("🔙 Категорії", "support:faq")]))
+        markup = keyboard([(row.question, f"support:answer:{row.id}") for row in rows[start:start+50]] + [("🔙 Категорії", "support:faq")])
+        if start == 0:
+            await show_screen(callback, anchor.category, markup)
+        else:
+            await callback.message.answer(anchor.category, reply_markup=markup)
 
 
 @support_router.callback_query(F.data.startswith("support:answer:"))
@@ -98,7 +103,12 @@ async def answer(callback: CallbackQuery, session: AsyncSession, bot: Bot):
     row = await session.get(FAQ, int(callback.data.rsplit(":", 1)[1]))
     await callback.answer()
     if row:
-        await send_content(bot, callback.from_user.id, f"{row.question}\n\n{row.answer}", markup=keyboard([("🔙 До питань", f"support:category:{row.id}")]))
+        text = f"{row.question}\n\n{row.answer}"
+        markup = keyboard([("🔙 До питань", f"support:category:{row.id}")])
+        if len(text) <= 4000:
+            await show_screen(callback, text, markup)
+        else:
+            await send_content(bot, callback.from_user.id, text, markup=markup)
     else:
         await callback.message.answer("Відповідь більше не доступна.")
 
